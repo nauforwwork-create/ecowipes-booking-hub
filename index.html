@@ -40,4 +40,33 @@ function addTask(){let n=$('newtask').value.trim();if(n){db.tasks.push({name:n,d
 function exportData(){let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(db,null,2)],{type:'application/json'}));a.download='ecowipes-booking-'+today()+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)}
 async function restore(el){try{let v=JSON.parse(await el.files[0].text());if(!valid(v))throw Error();if(confirm('Thay thế toàn bộ dữ liệu?')){db=v;save();render()}}catch{alert('File sao lưu không hợp lệ.')}}
 render();
+</script>
+<script src="https://accounts.google.com/gsi/client" async defer></script>
+<script>
+(() => {
+const clientId="362767149107-jqbg7m6fmc07iog0bp3ksv15hd3geb1n.apps.googleusercontent.com";
+const koc='19tAUp4xvxDmd3ZKJumIOBBgcMr5jOmvoWpQXddWd1O4', nmv='1XLZ2Dgxrg8pWBorT-FX29388ztmWgSqEjfhvIFxFYEo';
+const sources=[
+ ['Creator / Booking',koc,"'01. KOC MASTER'!A5:N994",[0,1,2,3,4,5,6,7,11]],
+ ['Theo dõi mẫu',koc,"'02. TRẠNG THÁI &CHI PHÍ MẪU'!A5:V695",[0,1,2,3,5,7,8,9,10,11,12,13,14,15,16,17]],
+ ['Theo dõi video',koc,"'03. FOLLOW-UP'!A5:J684",[0,2,3,4,5,6,7,8]],
+ ['Đơn Creator tháng 11',koc,"'Đơn Creator theo tuần T11'!A5:J553",[0,1,2,3,4,5,6,7,8,9]],
+ ['NMV theo ngày tháng 11',nmv,"'DỮ LIỆU NGÀY'!A4:N150",[0,1,3,4,5,6,7,8,9,10,11,12]]
+];
+let token=null,expiry=0,cache=[],active=0,seq=0;
+const panel=document.createElement('section');panel.id='google-panel';panel.hidden=true;
+panel.innerHTML='<h2>Dữ liệu Google Sheets (chỉ đọc)</h2><p id="google-status" class="muted" role="status">Chưa kết nối Google</p><div class="row"><button id="google-connect">Kết nối Google</button><button id="google-refresh" class="secondary" disabled>Đồng bộ lại</button><button id="google-disconnect" class="secondary" disabled>Ngắt kết nối</button><button id="google-close" class="secondary">Đóng</button></div><div class="row" style="margin:14px 0"><select id="google-source"></select><input id="google-search" placeholder="Tìm trong dữ liệu"></div><div id="google-table"></div>';
+document.querySelector('main').append(panel);
+const el=x=>document.getElementById(x);
+const opener=document.createElement('button');opener.textContent='Google Sheets';opener.className='secondary';document.querySelector('header .row').prepend(opener);
+opener.onclick=()=>{panel.hidden=false;panel.scrollIntoView({behavior:'smooth'})};
+el('google-close').onclick=()=>panel.hidden=true;
+sources.forEach((s,i)=>{const o=document.createElement('option');o.value=i;o.textContent=s[0];el('google-source').append(o)});
+function draw(){const v=cache[active]||[],cols=sources[active][3],q=el('google-search').value.toLowerCase();const box=el('google-table');box.replaceChildren();if(!v.length)return;const t=document.createElement('table'),head=t.createTHead().insertRow();cols.forEach(i=>{const c=document.createElement('th');c.textContent=v[0][i]||'';head.append(c)});const body=t.createTBody();let count=0;v.slice(1).filter(r=>String(r[0]||'').trim()&&cols.some(i=>String(r[i]||'').toLowerCase().includes(q))).forEach(r=>{const tr=body.insertRow();cols.forEach(i=>{const td=tr.insertCell();td.textContent=r[i]??''});count++});const p=document.createElement('p');p.className='muted';p.textContent=count+' dòng • dữ liệu trong phiên hiện tại';box.append(p,t)}
+el('google-source').onchange=e=>{active=Number(e.target.value);draw()};el('google-search').oninput=draw;
+function clear(){seq++;token=null;expiry=0;cache=[];el('google-table').replaceChildren();el('google-refresh').disabled=true;el('google-disconnect').disabled=true}
+async function sync(){if(!token||Date.now()>=expiry){clear();el('google-status').textContent='Phiên hết hạn. Vui lòng kết nối lại.';return}const run=++seq;el('google-status').textContent='Đang đọc dữ liệu...';el('google-refresh').disabled=true;try{const result=await Promise.all(sources.map(async s=>{const url='https://sheets.googleapis.com/v4/spreadsheets/'+s[1]+'/values/'+encodeURIComponent(s[2]);const res=await fetch(url,{headers:{Authorization:'Bearer '+token}});if(!res.ok)throw Error('Google Sheets HTTP '+res.status);return (await res.json()).values||[]}));if(run!==seq)return;cache=result;draw();el('google-status').textContent='Đã đồng bộ '+sources.length+' tab • '+new Date().toLocaleString('vi-VN')}catch(e){if(run!==seq)return;el('google-status').textContent='Không đồng bộ được: '+e.message+'. Kiểm tra quyền file hoặc kết nối lại.'}finally{if(run===seq)el('google-refresh').disabled=!token}}
+el('google-connect').onclick=()=>{if(!window.google?.accounts?.oauth2){el('google-status').textContent='Google Identity chưa tải được. Thử tải lại trang.';return}const c=google.accounts.oauth2.initTokenClient({client_id:clientId,scope:'https://www.googleapis.com/auth/spreadsheets.readonly',callback:r=>{if(r.error||!r.access_token){el('google-status').textContent='Không được cấp quyền: '+(r.error||'thiếu token');return}token=r.access_token;expiry=Date.now()+Number(r.expires_in||3600)*1000;el('google-disconnect').disabled=false;sync()},error_callback:()=>{el('google-status').textContent='Cửa sổ xác thực bị đóng hoặc không mở được.'}});c.requestAccessToken({prompt:'consent'})};
+el('google-refresh').onclick=sync;el('google-disconnect').onclick=()=>{const old=token;clear();if(old&&window.google?.accounts?.oauth2)google.accounts.oauth2.revoke(old,()=>{});el('google-status').textContent='Đã ngắt kết nối và xóa dữ liệu khỏi bảng.'};
+})();
 </script></body></html>
