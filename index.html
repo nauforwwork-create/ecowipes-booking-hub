@@ -89,6 +89,21 @@ function nmvMetrics(){let a=nmvRows(),n=total(a,3),days=new Set(a.map(r=>String(
 const revenueGroups = ['ECOBI 270', 'ECOBI 90', 'LAMY', 'Khăn bếp', 'Khăn chức năng', 'Khác'];
 let revenueMonth = today().slice(0, 7);
 let dashboardMonth = '';
+let dashboardDate = '';
+const novemberTargets = [950000000, 900000000, 350000000, 200000000, 100000000, null];
+
+function revenueSnapshots(entry) {
+  return {...(entry?.asOf && Array.isArray(entry.groups) ? {[entry.asOf]: entry.groups} : {}), ...entry?.snapshots};
+}
+
+function latestRevenueDate(snapshots, limit = '9999-12-31') {
+  return Object.keys(snapshots).filter(date => date <= limit).sort().at(-1) || '';
+}
+
+function revenueMonthEnd(month) {
+  const day = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5)), 0)).getUTCDate();
+  return month + '-' + day;
+}
 
 function monthlyRevenue() {
   return db.revenueMonths || {};
@@ -96,16 +111,19 @@ function monthlyRevenue() {
 
 function revenueEditor() {
   const existing = monthlyRevenue()[revenueMonth];
-  const monthEnd = new Date(Date.UTC(Number(revenueMonth.slice(0, 4)), Number(revenueMonth.slice(5)), 0)).getUTCDate();
-  const lastDay = revenueMonth + '-' + monthEnd;
-  const asOf = existing?.asOf || (revenueMonth === today().slice(0, 7) ? today() : lastDay);
-  return section('Nhập doanh thu theo tháng', '<p class="source">Nhập NMV lũy kế từ đầu tháng đến ngày chốt. Khi có số mới, cập nhật tổng lũy kế của tháng đó.</p>'
+  const snapshots = revenueSnapshots(existing);
+  const lastDay = revenueMonthEnd(revenueMonth);
+  const asOf = latestRevenueDate(snapshots) || (revenueMonth === today().slice(0, 7) ? today() : lastDay);
+  return section('Nhập doanh thu theo tháng', '<p class="source">Nhập NMV lũy kế từ đầu tháng đến ngày chốt. Mỗi ngày chốt được lưu riêng. Nhập lại cùng ngày để sửa số của ngày đó.</p>'
     + '<form id="revenueForm"><div class="fields">'
     + '<label>Kỳ báo cáo<input id="revenueMonth" type="month" required value="' + S(revenueMonth) + '"></label>'
     + '<label>Số liệu đến ngày<input name="asOf" type="date" required min="' + revenueMonth + '-01" max="' + lastDay + '" value="' + S(asOf) + '"></label>'
     + '<label>Target tháng (VNĐ)<input name="target" type="number" min="1" step="1" value="' + S(existing?.target) + '"></label>'
-    + revenueGroups.map((label, i) => '<label>' + S(label) + ' (VNĐ)<input name="group' + i + '" type="number" step="1" value="' + S(existing?.groups?.[i]) + '"></label>').join('')
-    + '</div><p class="source">Điền 0 nếu nhóm không có doanh thu. Để trống nếu chưa có số liệu.</p>'
+    + '</div><div class="tablewrap"><table><thead><tr><th scope="col">Nhóm sản phẩm</th><th scope="col">Target tháng (VNĐ)</th><th scope="col">NMV lũy kế (VNĐ)</th></tr></thead><tbody>'
+    + revenueGroups.map((label, i) => '<tr><th scope="row">' + S(label) + '</th>'
+      + '<td><input aria-label="Target ' + S(label) + '" name="targetGroup' + i + '" type="number" min="1" step="1" value="' + S(existing?.targets?.[i]) + '"></td>'
+      + '<td><input aria-label="NMV ' + S(label) + '" name="group' + i + '" type="number" step="1" value="' + S(snapshots[asOf]?.[i]) + '"></td></tr>').join('')
+    + '</tbody></table></div><p class="source">Nếu bỏ trống target tổng, Hub cộng các target nhóm đã nhập. Điền 0 nếu nhóm chưa phát sinh doanh thu.</p>'
     + '<p class="late" id="revenueError" role="alert"></p><button type="submit">Lưu và xem Dashboard</button></form>');
 }
 
@@ -115,22 +133,34 @@ function bindRevenueEditor() {
     revenueMonth = event.target.value;
     render();
   };
-  E('revenueForm').onsubmit = event => {
+  const form = E('revenueForm');
+  form.elements.asOf.onchange = () => {
+    const groups = revenueSnapshots(monthlyRevenue()[revenueMonth])[form.elements.asOf.value];
+    revenueGroups.forEach((_, i) => {form.elements['group' + i].value = groups?.[i] ?? ''});
+  };
+  form.onsubmit = event => {
     event.preventDefault();
     const values = new FormData(event.target);
     const entries = revenueGroups.map((_, i) => N(values.get('group' + i)));
-    if (entries.every(value => value == null)) {
-      E('revenueError').textContent = 'Nhập NMV của ít nhất một nhóm sản phẩm.';
+    const targets = revenueGroups.map((_, i) => N(values.get('targetGroup' + i)));
+    const targetTotal = N(values.get('target'));
+    if ([...entries, ...targets, targetTotal].every(value => value == null)) {
+      E('revenueError').textContent = 'Nhập ít nhất một target hoặc số NMV.';
       return;
     }
     try {
       const latest = JSON.parse(localStorage.getItem(key));
       const snapshot = valid(latest) ? latest : db;
-      const entry = {asOf: values.get('asOf'), target: N(values.get('target')), groups: entries};
+      const previous = snapshot.revenueMonths?.[revenueMonth];
+      const snapshots = revenueSnapshots(previous);
+      const asOf = values.get('asOf');
+      if (entries.some(value => value != null)) snapshots[asOf] = entries;
+      const entry = {target: targetTotal, targets, snapshots};
       const updated = {...snapshot, revenueMonths: {...snapshot.revenueMonths, [revenueMonth]: entry}};
       localStorage.setItem(key, JSON.stringify(updated));
       db = updated;
       dashboardMonth = revenueMonth;
+      dashboardDate = asOf;
       open('home');
     } catch (error) {
       E('revenueError').textContent = 'Chưa lưu được doanh thu trên trình duyệt.';
@@ -142,24 +172,42 @@ function overviewRevenue() {
   const months = Object.keys(monthlyRevenue()).sort().reverse();
   const selected = dashboardMonth || months[0] || 'sheet';
   const entry = monthlyRevenue()[selected];
-  const sheet = nmvMetrics();
-  const net = entry ? entry.groups.reduce((sum, value) => sum + (value ?? 0), 0) : sheet.n;
-  const goal = entry ? entry.target : target;
-  const rate = entry ? net / Number(entry.asOf.slice(-2)) : sheet.rate;
-  const groupValues = entry ? entry.groups : revenueGroups.map((_, i) => total(sheet.a, i + 4));
-  const periodLabel = entry ? 'NMV nhập trực tiếp · Đến ' + entry.asOf.split('-').reverse().join('/') : 'NMV toàn shop từ Google Sheets · Tháng 11/2026';
+  const month = entry ? selected : '2026-11';
+  const snapshots = revenueSnapshots(entry);
+  const sheetDates = nmvRows().map(row => {
+    const value = String(row[0]).trim();
+    return dateISO(value) || dateISO(value + '/2026');
+  }).filter(date => date.startsWith(month + '-')).sort();
+  const limit = dashboardDate || (entry ? latestRevenueDate(snapshots) : sheetDates.at(-1)) || revenueMonthEnd(month);
+  const asOf = entry ? latestRevenueDate(snapshots, limit) : sheetDates.filter(date => date <= limit).at(-1);
+  const sheetRows = entry ? [] : nmvRows().filter(row => {
+    const value = String(row[0]).trim();
+    const date = dateISO(value) || dateISO(value + '/2026');
+    return date.startsWith(month + '-') && date <= limit;
+  });
+  const groupValues = entry ? snapshots[asOf] || [] : revenueGroups.map((_, i) => total(sheetRows, i + 4));
+  const groupTargets = entry ? entry.targets || [] : novemberTargets;
+  const hasTargets = groupTargets.some(value => value != null);
+  const goal = entry ? entry.target ?? (hasTargets ? groupTargets.reduce((sum, value) => sum + (value ?? 0), 0) : null) : target;
+  const net = entry ? (asOf ? groupValues.reduce((sum, value) => sum + (value ?? 0), 0) : null) : total(sheetRows, 3);
+  const days = entry ? Number(asOf?.slice(-2)) : new Set(sheetRows.map(row => String(row[0]).trim())).size;
+  const rate = net != null && days > 0 ? net / days : null;
+  const asOfLabel = asOf ? ' · Số liệu đến ' + asOf.split('-').reverse().join('/') : ' · Chưa có số liệu đến ngày đã chọn';
+  const periodLabel = (entry ? 'NMV nhập trực tiếp' : 'NMV toàn shop từ Google Sheets') + asOfLabel;
   const option = (value, label) => '<option value="' + S(value) + '"' + (value === selected ? ' selected' : '') + '>' + S(label) + '</option>';
   return section('Target & doanh thu', '<div class="toolbar"><label>Kỳ báo cáo<select id="dashboardMonth">'
     + months.map(month => option(month, month.split('-').reverse().join('/') + ' · Nhập trực tiếp')).join('')
     + option('sheet', '11/2026 · Google Sheets') + '</select></label>'
+    + '<label>Hiển thị đến ngày<input id="dashboardDate" type="date" min="' + month + '-01" max="' + revenueMonthEnd(month) + '" value="' + limit + '"></label>'
     + '<button class="secondary" id="openRevenue">Nhập dữ liệu</button></div>'
     + '<p class="source">' + S(periodLabel) + '</p>'
-    + (entry?.groups.includes(null) ? '<p class="source">Một số nhóm chưa có số liệu. Tổng và runrate tính trên phần đã nhập.</p>' : '')
+    + (entry && groupValues.includes(null) ? '<p class="source">Một số nhóm chưa có số liệu. Tổng và runrate tính trên phần đã nhập.</p>' : '')
     + cards([['Target tháng', cash(goal)], ['NMV thực tế', cash(net)],
       ['Tiến độ target', pct(net == null || !(goal > 0) ? null : net / goal * 100)],
       ['Runrate/ngày', cash(rate), entry ? 'NMV / số ngày từ đầu tháng' : 'NMV / số ngày có dữ liệu']])
-    + '<div class="tablewrap"><table><thead><tr><th scope="col">Nhóm sản phẩm</th><th scope="col">NMV</th></tr></thead><tbody>'
-    + revenueGroups.map((label, i) => '<tr><td>' + S(label) + '</td><td>' + cash(groupValues[i]) + '</td></tr>').join('')
+    + '<div class="tablewrap"><table><thead><tr><th scope="col">Nhóm sản phẩm</th><th scope="col">Target tháng</th><th scope="col">NMV thực đạt</th><th scope="col">% đạt</th></tr></thead><tbody>'
+    + revenueGroups.map((label, i) => '<tr><td>' + S(label) + '</td><td>' + cash(groupTargets[i]) + '</td><td>' + cash(groupValues[i])
+      + '</td><td>' + pct(groupValues[i] == null || !(groupTargets[i] > 0) ? null : groupValues[i] / groupTargets[i] * 100) + '</td></tr>').join('')
     + '</tbody></table></div>', entry ? null : 'nmv');
 }
 
@@ -191,7 +239,10 @@ else {if(current==='creator')h=cards([['Creator duy nhất',ready('creator')?fmt
 V.innerHTML=h;bind();
 if(current==='revenue')bindRevenueEditor();
 if(current==='home'){
-  E('dashboardMonth').onchange=event=>{dashboardMonth=event.target.value;render()};
+  E('dashboardMonth').onchange=event=>{dashboardMonth=event.target.value;dashboardDate='';render()};
+  E('dashboardDate').onchange=event=>{
+    if(event.target.validity.valid){dashboardDate=event.target.value;render()}
+  };
   E('openRevenue').onclick=()=>{
     const selected=E('dashboardMonth').value;
     revenueMonth=selected==='sheet'?today().slice(0,7):selected;
