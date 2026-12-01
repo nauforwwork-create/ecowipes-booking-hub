@@ -23,7 +23,7 @@ const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const key='eco-booking-v1';
 const tabs=['Tổng quan','Creator / Booking','Theo dõi mẫu','Theo dõi video','Hiệu suất Affiliate','Công việc hôm nay','Cài đặt dữ liệu'];
 const states=['Đang liên hệ','Chờ phản hồi','Đã chốt','Đang vận chuyển','Đã nhận mẫu','Đã đăng video','Hoàn tất','Từ chối','Chờ duyệt','Cần sửa','Cần bổ sung'];
-const products=['ECOBI 270 – Combo 3','ECOBI 270 – Combo 4','ECOBI 270 – Combo 5','ECOBI 90','LAMY khăn ướt','LAMY khăn khô','PICK ME','Khăn lau bếp','Khăn bao sái','Khăn chức năng','Khác'];
+const products=['ECOBI 270','ECOBI 270 – Combo 3','ECOBI 270 – Combo 4','ECOBI 270 – Combo 5','ECOBI 90','LAMY khăn ướt','LAMY khăn khô','PICK ME','Khăn lau bếp','Khăn bao sái','Khăn chức năng','Khác'];
 let db={rows:[],tasks:[]},tab=0,search='',product='',state='',editing=null;
 const validDate=d=>!d||(typeof d==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(d)&&Number.isFinite(Date.parse(d+'T00:00:00Z')));
 function valid(v){return v&&Array.isArray(v.rows)&&Array.isArray(v.tasks)&&v.rows.every(r=>r&&typeof r.handle==='string'&&r.handle.trim()&&typeof r.id==='string'&&/^[a-z0-9]+$/.test(r.id)&&products.includes(r.product)&&states.includes(r.status)&&['sent','received','deadline'].every(k=>validDate(r[k]))&&['videos','orders','gmv'].every(k=>Number.isFinite(Number(r[k]||0))&&Number(r[k]||0)>=0))&&v.tasks.every(t=>t&&typeof t.name==='string'&&typeof t.done==='boolean')}
@@ -63,7 +63,7 @@ render();
 (()=>{
 const sourceIds={koc:'19tAUp4xvxDmd3ZKJumIOBBgcMr5jOmvoWpQXddWd1O4',nmv:'1XLZ2Dgxrg8pWBorT-FX29388ztmWgSqEjfhvIFxFYEo'};
 const sources=[
-{key:'creator',label:'Creator / Booking',file:'koc',range:"'01. KOC MASTER'!A5:M",cols:[0,1,2,4,5,6,7,11],head:0,product:6,status:11,gid:1178381894},
+{key:'creator',label:'Creator / Booking',file:'koc',range:"'01. KOC MASTER'!A5:M",cols:[0,1,2,4,5,6,10,11],head:0,product:5,status:10,gid:1178381894},
 {key:'sample',label:'Theo dõi gửi mẫu',file:'koc',range:"'02. TRẠNG THÁI &CHI PHÍ MẪU'!A5:U",cols:[0,1,2,3,5,7,8,9,10,11,12,14,17],head:0,product:2,status:9,gid:2052359436},
 {key:'video',label:'Theo dõi video',file:'koc',range:"'03. FOLLOW-UP'!A5:J",cols:[0,2,3,4,5,6,7,8],head:0,product:2,status:7,gid:1232298588},
 {key:'orders',label:'Hiệu suất Creator · T11',file:'koc',range:"'Đơn Creator theo tuần T11'!A5:J",cols:[0,1,2,3,4,8,9],head:0,gid:241126907},
@@ -611,6 +611,64 @@ function bookingEditor(id, operation, defaults = {}) {
   bookingDialog.showModal();
 }
 
+
+function novemberCreatorRows(rows) {
+  const statuses = {
+    'đã chốt': 'Đã chốt', 'duyệt qua sàn': 'Đã chốt', 'duyệt mẫu': 'Đã chốt',
+    'không duyệt': 'Từ chối', 'gửi lời mời': 'Chờ phản hồi', 'đang trao đổi': 'Chờ phản hồi'
+  };
+  return rows.flatMap(row => {
+    const date = dateISO(row[4]);
+    const handle = String(row[0] ?? '').trim().replace(/^@/, '').toLowerCase();
+    if (!date.startsWith('2026-11-') || !/^[a-z0-9._]+$/.test(handle)) return [];
+    const sourceStatus = String(row[10] ?? '').trim();
+    const normalized = sourceStatus.toLowerCase();
+    const labels = String(row[5] ?? '').split(/\n/).map(value => value.trim()).filter(Boolean);
+    return (labels.length ? labels : ['']).map(label => {
+      const name = label.toLowerCase();
+      const combo = /\bcombo\s*([345])\b/.exec(name);
+      const product = /ecobi\s*270/.test(name) ? (combo ? 'ECOBI 270 – Combo ' + combo[1] : 'ECOBI 270')
+        : /ecobi\s*90/.test(name) ? 'ECOBI 90'
+        : /lau bếp/.test(name) ? 'Khăn lau bếp'
+        : /lamy/.test(name) ? (/khô|200|270/.test(name) ? 'LAMY khăn khô' : 'LAMY khăn ướt')
+        : /bao sái/.test(name) ? 'Khăn bao sái' : 'Khác';
+      const quantity = labels.length === 1 ? N(row[6]) : null;
+      const note = [label && label !== product ? 'Sản phẩm trên Sheet: ' + label : '', sourceStatus ? 'Trạng thái trên Sheet: ' + sourceStatus : '', row[11]].filter(Boolean).join(' · ');
+      return {handle, product, sourceProduct: label, status: statuses[normalized] || 'Đang liên hệ',
+        contacted: normalized === 'chưa liên hệ' ? '' : date, sourceDate: date, channel: 'Video',
+        ...(Number.isSafeInteger(quantity) && quantity > 0 ? {quantity} : {}), note};
+    });
+  });
+}
+
+function importNovemberCreators() {
+  const message = E('importNovemberStatus');
+  try {
+    const latest = JSON.parse(localStorage.getItem(key));
+    const snapshot = valid(latest) ? latest : db;
+    const rows = [...snapshot.rows];
+    const incoming = novemberCreatorRows(body('creator'));
+    for (const row of incoming) {
+      const duplicate = rows.some(existing => {
+        if (existing.handle.trim().replace(/^@/, '').toLowerCase() !== row.handle) return false;
+        if (existing.product === row.product) return row.product !== 'Khác' || !existing.sourceProduct || existing.sourceProduct === row.sourceProduct;
+        return row.product === 'ECOBI 270' && /^ECOBI 270 – Combo/.test(existing.product);
+      });
+      if (!duplicate) rows.push({...row, id: crypto.randomUUID().replaceAll('-', ''), campaign: 'KOC tháng 11/2026'});
+    }
+    const added = rows.length - snapshot.rows.length;
+    if (added) {
+      const updated = {...snapshot, rows};
+      localStorage.setItem(key, JSON.stringify(updated));
+      db = updated;
+      render();
+    }
+    E('importNovemberStatus').textContent = 'Đã thêm ' + added + ' hồ sơ · Bỏ qua ' + (incoming.length - added) + ' mục trùng.';
+  } catch (error) {
+    message.textContent = 'Chưa nhập được hồ sơ: ' + error.message;
+  }
+}
+
 function bookingView() {
   const flag = value => '<span class="badge" data-stage="' + S(value) + '">' + S(value) + '</span>';
   const queue = db.rows.filter(row => bookingQueues[current].includes(row.status));
@@ -666,7 +724,11 @@ function bookingView() {
     + (current === 'pipeline' ? '<button id="newBooking">+ Thêm booking</button>' : '')
     + '</div><div class="toolbar booking-dates"><label for="bookingFrom">Ngày thao tác từ<input type="date" id="bookingFrom"></label>'
     + '<label for="bookingTo">Đến ngày<input type="date" id="bookingTo"></label></div><div id="bookingRows" aria-live="polite"></div>')
+    + (current === 'pipeline' && ready('creator') ? section('Nhập KOC tháng 11/2026',
+      '<p class="source">Lấy hồ sơ có ngày liên hệ trong tháng 11 từ KOC MASTER. Các hồ sơ trùng creator và sản phẩm được bỏ qua.</p>'
+      + '<button id="importNovember">Nhập KOC tháng 11</button><p role="status" id="importNovemberStatus"></p>', 'creator') : '')
     + (source ? tableSection(source) : '');
+  if (E('importNovember')) E('importNovember').onclick = importNovemberCreators;
   if (E('newBooking')) E('newBooking').onclick = () => bookingEditor();
   for (const id of ['bookingSearch', 'bookingStage', 'bookingProduct', 'bookingOwner', 'bookingChannel', 'bookingFrom', 'bookingTo']) E(id).oninput = draw;
   draw();
