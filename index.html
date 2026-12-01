@@ -11,6 +11,7 @@ main{background:radial-gradient(ellipse at top right,#e4f3e9,transparent 34rem)}
 header{background:#f5f8f6f2;border-bottom:1px solid var(--line)}
 .booking-dates input{flex:none;min-width:0}.booking-dates label{min-width:135px}
 #platformRevenuePaste{width:min(100%,620px);font:inherit;padding:10px;border:1px solid var(--line);border-radius:8px}
+details{margin:12px 0}details label.row{flex-direction:row;justify-content:flex-start;margin-bottom:10px}details label.row input{width:auto}#sellerPreview{overflow-wrap:anywhere}
 .booking-meta{display:block;margin-top:4px}.booking-dialog-actions{justify-content:flex-end;margin-top:20px}dialog{max-height:90vh;overflow:auto}
 button:disabled{opacity:.5;cursor:default}button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid #15956c;outline-offset:2px}
 .badge[data-stage="Chờ duyệt"],.badge[data-stage="Đang vận chuyển"]{background:#fff1d5;color:#805519}
@@ -116,6 +117,12 @@ function revenueEditor() {
   const lastDay = revenueMonthEnd(revenueMonth);
   const asOf = latestRevenueDate(snapshots) || (revenueMonth === today().slice(0, 7) ? today() : lastDay);
   return section('Nhập dữ liệu sàn · TikTok Shop', '<p class="source">Nhập NMV lũy kế từ đầu tháng đến ngày chốt. Mỗi ngày chốt được lưu riêng. Nhập lại cùng ngày để sửa số của ngày đó.</p>'
+    + '<details open><summary>Tải Excel Seller</summary>'
+    + '<p class="source">Chọn kỳ và ngày chốt trong biểu mẫu trước, rồi tải báo cáo Tất cả đơn hàng (.xlsx). Hub tính theo ngày thanh toán và loại đơn hủy.</p>'
+    + '<label>File Tất cả đơn hàng<input type="file" id="sellerXlsx" accept=".xlsx"></label>'
+    + '<p role="status" id="sellerPreview"></p>'
+    + '<label class="row"><input type="checkbox" id="sellerCoverage">File bao phủ đủ đơn thanh toán từ đầu tháng đến ngày chốt</label>'
+    + '<button type="button" class="secondary" id="sellerApply" disabled>Điền NMV từ Excel</button></details>'
     + '<details><summary>Dán bảng NMV theo nhóm</summary>'
     + '<p class="source">Sao chép hai cột Nhóm sản phẩm và NMV từ bảng tổng hợp, rồi dán vào ô dưới đây. Mỗi nhóm một dòng.</p>'
     + '<label>Bảng NMV<textarea id="platformRevenuePaste" rows="4" placeholder="Nhóm sản phẩm&#9;NMV&#10;ECOBI 270&#9;150000000&#10;ECOBI 90&#9;120000000"></textarea></label>'
@@ -131,6 +138,196 @@ function revenueEditor() {
       + '<td><input aria-label="NMV ' + S(label) + '" name="group' + i + '" type="number" step="1" value="' + S(snapshots[asOf]?.[i]) + '"></td></tr>').join('')
     + '</tbody></table></div><p class="source">Nếu bỏ trống target tổng, Hub cộng các target nhóm đã nhập. Điền 0 nếu nhóm chưa phát sinh doanh thu.</p>'
     + '<p class="late" id="revenueError" role="alert"></p><button type="submit">Lưu và xem Dashboard</button></form>');
+}
+
+// Read only the spreadsheet XML needed to aggregate SKU lines in the browser.
+async function sellerXlsxRows(file) {
+  if (file.size > 25 * 1024 * 1024) throw Error('File Excel tối đa 25 MB.');
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const view = new DataView(bytes.buffer);
+  const u16 = offset => view.getUint16(offset, true);
+  const u32 = offset => view.getUint32(offset, true);
+  const decoder = new TextDecoder();
+  let end = bytes.length - 22;
+  while (end >= Math.max(0, bytes.length - 65557) && u32(end) !== 0x06054b50) end--;
+  if (end < 0 || end < bytes.length - 65557) throw Error('Chọn file Excel .xlsx hợp lệ.');
+  const files = new Map();
+  let offset = u32(end + 16);
+  for (let index = 0; index < u16(end + 10); index++) {
+    if (u32(offset) !== 0x02014b50) throw Error('Cấu trúc file Excel không hợp lệ.');
+    const nameLength = u16(offset + 28);
+    const name = decoder.decode(bytes.subarray(offset + 46, offset + 46 + nameLength));
+    files.set(name, {method: u16(offset + 10), size: u32(offset + 24), compressed: u32(offset + 20), offset: u32(offset + 42)});
+    offset += 46 + nameLength + u16(offset + 30) + u16(offset + 32);
+  }
+  async function xml(name) {
+    const item = files.get(name);
+    if (!item || item.size > 64 * 1024 * 1024 || u32(item.offset) !== 0x04034b50) throw Error('Không đọc được dữ liệu Excel.');
+    const start = item.offset + 30 + u16(item.offset + 26) + u16(item.offset + 28);
+    const blob = new Blob([bytes.subarray(start, start + item.compressed)]);
+    if (![0, 8].includes(item.method)) throw Error('Kiểu nén Excel không được hỗ trợ.');
+    const stream = item.method === 8 ? blob.stream().pipeThrough(new DecompressionStream('deflate-raw')) : blob.stream();
+    const reader = stream.getReader();
+    const chunks = [];
+    let length = 0;
+    for (;;) {
+      const {done, value} = await reader.read();
+      if (done) break;
+      length += value.length;
+      if (length > item.size) {await reader.cancel();throw Error('Dung lượng dữ liệu Excel không hợp lệ.');}
+      chunks.push(value);
+    }
+    if (length !== item.size) throw Error('File Excel bị thiếu dữ liệu.');
+    const doc = new DOMParser().parseFromString(await new Blob(chunks).text(), 'application/xml');
+    if (doc.getElementsByTagName('parsererror').length) throw Error('Không đọc được nội dung XML trong file Excel.');
+    return doc;
+  }
+  const shared = files.has('xl/sharedStrings.xml')
+    ? Array.from((await xml('xl/sharedStrings.xml')).getElementsByTagName('si'), node => node.textContent) : [];
+  const workbook = await xml('xl/workbook.xml');
+  const sheet = Array.from(workbook.getElementsByTagName('sheet')).find(node => node.getAttribute('name') === 'OrderSKUList');
+  if (!sheet) throw Error('File cần có tab OrderSKUList của báo cáo Tất cả đơn hàng.');
+  const relationship = Array.from((await xml('xl/_rels/workbook.xml.rels')).getElementsByTagName('Relationship'))
+    .find(node => node.getAttribute('Id') === sheet.getAttribute('r:id'));
+  const location = relationship?.getAttribute('Target') || '';
+  const path = location.startsWith('/') ? location.slice(1) : 'xl/' + location;
+  const rows = new Map();
+  const cells = (await xml(path)).getElementsByTagName('c');
+  for (const cell of cells) {
+    const ref = /^([A-Z]+)(\d+)$/.exec(cell.getAttribute('r') || '');
+    if (!ref) continue;
+    const [, column, index] = ref;
+    const type = cell.getAttribute('t');
+    const value = cell.getElementsByTagName(type === 'inlineStr' ? 'is' : 'v')[0]?.textContent ?? '';
+    if (!rows.has(index)) rows.set(index, {});
+    rows.get(index)[column] = type === 's' ? shared[Number(value)] : value;
+  }
+  return rows;
+}
+
+function sellerPaidDate(value) {
+  const text = String(value ?? '').trim();
+  if (/^\d{4}-\d{2}-\d{2}(?:\s|T|$)/.test(text)) return text.slice(0, 10);
+  if (/^\d{1,2}\/\d{1,2}\/\d{4}(?:\s|$)/.test(text)) return dateISO(text.split(/\s/)[0]);
+  if (/^\d{5}(?:\.\d+)?$/.test(text)) return new Date(Date.UTC(1899, 11, 30) + Math.floor(Number(text)) * 86400000).toISOString().slice(0, 10);
+  return '';
+}
+
+function sellerProductGroup(sku, name) {
+  const text = name.toLowerCase();
+  if (/^ECKK270/i.test(sku) || /ecobi.*\b270\s*tờ/.test(text)) return 0;
+  if (/^ECKK090/i.test(sku) || /ecobi.*\b90\s*tờ/.test(text)) return 1;
+  if (/^LM/i.test(sku) || /\blamy\b/.test(text)) return 2;
+  if (/^EWLB/i.test(sku) || /lau bếp/.test(text)) return 3;
+  if (/^EW(?:BS|DK|FL|LD|LG|PK|PW|SP|TT)/i.test(sku) || /bao sái|tẩy trang|lau giày|diệt khuẩn|vùng kín/.test(text)) return 4;
+  return 5;
+}
+
+function summarizeSellerRows(rows, asOf) {
+  const headers = new Map(Object.entries(rows.get('1') || {}).map(([column, label]) => [label.trim().toLowerCase(), column]));
+  const required = ['order id', 'order status', 'seller sku', 'product name', 'sku subtotal after discount', 'order refund amount', 'paid time'];
+  if (required.some(label => !headers.has(label))) throw Error('File thiếu cột bắt buộc của báo cáo Tất cả đơn hàng.');
+  const groups = revenueGroups.map(() => 0);
+  const orders = new Map();
+  const other = new Set();
+  let firstPaid = '';
+  let lastPaid = '';
+  const month = asOf.slice(0, 7);
+  for (const [index, row] of rows) {
+    if (Number(index) < 3) continue;
+    const read = label => String(row[headers.get(label)] ?? '').trim();
+    const id = read('order id');
+    const paid = read('paid time');
+    if (!id || !paid) continue;
+    const date = sellerPaidDate(paid);
+    if (!date) throw Error('Có dòng có ngày thanh toán chưa đọc được.');
+    if (date.slice(0, 7) !== month || date > asOf) continue;
+    if (!firstPaid || date < firstPaid) firstPaid = date;
+    if (date > lastPaid) lastPaid = date;
+    const order = orders.get(id) || {cancelled: false, refund: false, amounts: new Set(), lines: []};
+    orders.set(id, order);
+    order.cancelled ||= /hủy|cancel/i.test(read('order status') + ' ' + read('order substatus'));
+    if (order.cancelled) continue;
+    const refund = read('order refund amount');
+    const returned = read('sku quantity of return');
+    order.refund ||= Boolean(refund && N(refund) !== 0) || Boolean(returned && N(returned) !== 0)
+      || /refund|return|hoàn tiền|trả hàng/i.test(read('cancelation/return type') + ' ' + read('order substatus'));
+    if (refund && N(refund) > 0) order.amounts.add(N(refund));
+    const amount = N(read('sku subtotal after discount'));
+    if (amount == null || !Number.isSafeInteger(amount) || amount < 0) throw Error('Có dòng thiếu giá trị SKU sau giảm giá hoặc số tiền không hợp lệ.');
+    const sku = read('seller sku');
+    const name = read('product name');
+    const quantity = N(read('quantity'));
+    const returnedQuantity = N(returned) || 0;
+    order.lines.push({group: sellerProductGroup(sku, name), amount, label: sku || name || 'SKU trống',
+      returnedQuantity, fullyReturned: quantity > 0 && returnedQuantity === quantity});
+  }
+  let eligible = 0;
+  let cancelled = 0;
+  let refunds = 0;
+  for (const order of orders.values()) {
+    if (order.cancelled) {cancelled++;continue;}
+    const kept = order.lines.filter(line => !line.fullyReturned);
+    if (order.refund) {
+      const returnedAmount = order.lines.filter(line => line.fullyReturned).reduce((sum, line) => sum + line.amount, 0);
+      const confirmedRefund = returnedAmount > 0 && order.amounts.size === 1 && order.amounts.has(returnedAmount);
+      if (!confirmedRefund || kept.some(line => line.returnedQuantity > 0)) {refunds++;continue;}
+    }
+    if (!kept.length) continue;
+    eligible++;
+    for (const line of kept) {
+      groups[line.group] += line.amount;
+      if (line.group === 5) other.add(line.label);
+    }
+  }
+  return {groups, eligible, cancelled, refunds, other: [...other], firstPaid, lastPaid};
+}
+
+function bindSellerImport(form) {
+  const input = E('sellerXlsx');
+  const result = E('sellerPreview');
+  const apply = E('sellerApply');
+  const confirmed = E('sellerCoverage');
+  let preview;
+  let request = 0;
+  function reset() {
+    request++;
+    preview = null;
+    confirmed.checked = false;
+    apply.disabled = true;
+    result.textContent = '';
+  }
+  form.elements.asOf.addEventListener('change', () => {input.value = '';reset()});
+  input.onchange = async () => {
+    reset();
+    const selected = input.files[0];
+    if (!selected) return;
+    const run = request;
+    result.textContent = 'Đang đọc báo cáo Excel…';
+    try {
+      if (!form.elements.asOf.reportValidity()) throw Error('Chọn ngày chốt trước khi nhập file.');
+      const rows = await sellerXlsxRows(selected);
+      if (run !== request || !input.isConnected) return;
+      preview = summarizeSellerRows(rows, form.elements.asOf.value);
+      const {eligible, cancelled, refunds, other, groups, firstPaid, lastPaid} = preview;
+      if (!eligible && !refunds) throw Error('Không có đơn đủ điều kiện trong kỳ và ngày chốt đang chọn.');
+      result.textContent = 'Ngày thanh toán trong file: ' + firstPaid + ' đến ' + lastPaid + '. '
+        + fmt(eligible) + ' đơn đủ điều kiện · ' + fmt(cancelled) + ' đơn hủy đã loại. '
+        + (refunds ? fmt(refunds) + ' đơn có hoàn/trả cần đối chiếu tiền hàng theo SKU. Bản xem trước tạm bỏ các đơn này. ' : '')
+        + revenueGroups.map((label, i) => label + ': ' + cash(groups[i])).join(' · ')
+        + (other.length ? '. Nhóm Khác gồm ' + other.join(', ') : '');
+    } catch (error) {
+      if (run !== request) return;
+      preview = null;
+      result.textContent = error.message || 'Không đọc được file Excel.';
+    }
+  };
+  confirmed.onchange = () => {apply.disabled = !confirmed.checked || !preview || Boolean(preview.refunds)};
+  apply.onclick = () => {
+    if (!preview || preview.refunds || !confirmed.checked) return;
+    preview.groups.forEach((amount, i) => {form.elements['group' + i].value = amount});
+    result.textContent = 'Đã điền NMV theo nhóm vào biểu mẫu. Kiểm tra rồi bấm Lưu và xem Dashboard.';
+  };
 }
 
 function parsePlatformRevenue(text) {
@@ -160,6 +357,7 @@ function bindRevenueEditor() {
     render();
   };
   const form = E('revenueForm');
+  bindSellerImport(form);
   E('applyPlatformRevenue').onclick = () => {
     const status = E('platformRevenueStatus');
     try {
