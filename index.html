@@ -74,7 +74,7 @@ const sources=[
 {key:'aff',label:'Hiệu suất Affiliate · Creator',file:'nmv',range:"'03. Creator'!A1:K",head:null,gid:1515177719}
 ];
 const clientId='362767149107-jqbg7m6fmc07iog0bp3ksv15hd3geb1n.apps.googleusercontent.com';
-const groups=[['TỔNG QUAN',[['home','Dashboard Booking'],['revenue','Nhập dữ liệu sàn']]],['BOOKING',[['pipeline','Creator & Booking'],['approvals','Duyệt đề xuất'],['shipping','Gửi mẫu'],['acceptance','Nội dung & nghiệm thu'],['performance','Hiệu suất Booking']]],['CÔNG VIỆC',[['work','Daily Work & cảnh báo']]],['HỆ THỐNG',[['settings','Nguồn dữ liệu & cài đặt']]]];
+const groups=[['TỔNG QUAN',[['home','Dashboard Booking'],['revenue','Nhập dữ liệu sàn']]],['BOOKING',[['pipeline','Creator & Booking'],['approvals','Duyệt đề xuất'],['shipping','Gửi mẫu'],['sampleCosts','Chi phí mẫu'],['acceptance','Nội dung & nghiệm thu'],['performance','Hiệu suất Booking']]],['CÔNG VIỆC',[['work','Daily Work & cảnh báo']]],['HỆ THỐNG',[['settings','Nguồn dữ liệu & cài đặt']]]];
 const E=id=>document.getElementById(id),V=document.createElement('div');V.id='v2view';E('view').after(V);const oldView=E('view');let current='home',token=null,expires=0,seq=0,cache={},errors={},stamp='',busy=false,query='',prod='',stat='',week='',page=0;
 const S=x=>esc(x),N=x=>{if(typeof x==='number')return Number.isFinite(x)?x:null;let t=String(x??'').trim();if(!t||t==='-'||t==='—')return null;t=t.replace(/[₫đ\s]/gi,'');if(/^-?\d{1,3}([.,]\d{3})+$/.test(t))t=t.replace(/[.,]/g,'');else if(/^-?\d+(,\d+)?$/.test(t))t=t.replace(',','.');else if(!/^-?\d+(\.\d+)?$/.test(t))return null;let n=Number(t);return Number.isFinite(n)?n:null};
 const fmt=n=>n==null?'—':Math.round(n).toLocaleString('vi-VN'),cash=n=>n==null?'—':fmt(n)+' ₫',pct=n=>n==null?'—':n.toLocaleString('vi-VN',{maximumFractionDigits:1})+'%', total=(rows,i)=>{let a=rows.map(r=>N(r[i])).filter(n=>n!=null);return a.length?a.reduce((x,y)=>x+y,0):null};
@@ -467,11 +467,13 @@ function updateStatus(){status.textContent=busy?'Đang đồng bộ Google Sheet
 function render(){nav();updateStatus();const label=groups.flatMap(g=>g[1]).find(x=>x[0]===current)?.[1]||'';E('title').textContent=label;oldView.hidden=current!=='local';V.hidden=current==='local';if(current==='local'){tab=1;window.renderLocalV1?.();E('title').textContent=label;nav();return}if (Object.hasOwn(bookingQueues, current)) {bookingView();return}let h='';
 if(current==='home'){h=bookingOverview();}
 else if(current==='revenue'){h=revenueEditor();}
+else if(current==='sampleCosts'){h=sampleCostsView();}
 else if(current==='work'){h=cards([['Booking quá hạn',ready('video')?fmt(overdueRows().length):'—','Theo deadline và số video'],['Task chưa xong',fmt(db.tasks.filter(t=>!t.done).length),'Lưu cục bộ']])+section('Việc Booking cần xử lý', '<div class="row"><button class="secondary" id="workApprovals">Chờ duyệt · '+db.rows.filter(r=>r.status==='Chờ duyệt').length+'</button><button class="secondary" id="workShipping">Chờ gửi mẫu · '+db.rows.filter(r=>r.status==='Đã chốt').length+'</button><button class="secondary" id="workAcceptance">Chờ nghiệm thu · '+db.rows.filter(r=>r.status==='Đã đăng video').length+'</button></div>'+overdue(db.rows))+section('KOC cần nhắc',ready('video')?(overdueRows().map(r=>'<p class="late">'+S(r[0])+' · '+S(r[2])+' · '+S(r[3])+' · '+S(r[5])+'/'+S(r[4])+'</p>').join('')||'<p class="source">Không có dòng thỏa điều kiện cảnh báo.</p>'):missing('video'),'video')+section('Checklist cá nhân','<div class="toolbar"><input id="taskV2" placeholder="Thêm công việc hôm nay"><button id="addV2">Thêm</button></div>'+db.tasks.map((t,i)=>'<p><input type="checkbox" data-task="'+i+'" '+(t.done?'checked':'')+'> <span style="'+(t.done?'text-decoration:line-through':'')+'">'+S(t.name)+'</span> <button class="secondary" data-del-task="'+i+'">Xóa</button></p>').join(''));}
 else if(current==='settings'){h=section('Nguồn dữ liệu Google Sheets','<p class="source">Đọc trực tiếp từ hai file gốc; không ghi hoặc xóa dữ liệu. Token và bảng nguồn chỉ nằm trong phiên trình duyệt.</p>'+sources.map(s=>'<p class="row" style="justify-content:space-between"><span>'+S(s.label)+' · '+S(ready(s.key)?'Đã tải':errors[s.key]||'Chưa tải')+'</span>'+sourceLink(s.key)+'</p>').join(''))+section('Sao lưu Booking Hub','<p>JSON gồm doanh thu nhập trực tiếp, hồ sơ booking, lịch sử xử lý và checklist lưu trên trình duyệt.</p><button id="backupV2">Sao lưu JSON</button> <input type="file" accept=".json" id="restoreV2">');}
 else {if(current==='creator')h=cards([['Creator duy nhất',ready('creator')?fmt(uniq(body('creator'),0)):'—','KOC MASTER'],['Dòng booking',ready('creator')?fmt(body('creator').length):'—','KOC MASTER']]);if(current==='sample')h=cards([['Dòng gửi mẫu',ready('sample')?fmt(body('sample').length):'—','Theo Sheet'],['Số lượng mẫu',fmt(total(body('sample'),3)),'Theo cột số lượng'],['Tổng chi phí mẫu',cash(total(body('sample'),17)),'Theo cột tổng chi phí']]);if(current==='video')h=cards([['Video cam kết',fmt(total(body('video'),4)),'Follow-up'],['Video đã đăng',fmt(total(body('video'),5)),'Follow-up'],['Quá hạn',ready('video')?fmt(overdueRows().length):'—','Thiếu video so với cam kết']]);h+=tableSection(current);}
 V.innerHTML=h;bind();
 if(current==='revenue')bindRevenueEditor();
+if(current==='sampleCosts')bindSampleCosts();
 if(current==='home'){
   E('dashboardMonth').onchange=event=>{dashboardMonth=event.target.value;dashboardDate='';render()};
   E('dashboardDate').onchange=event=>{
@@ -515,7 +517,45 @@ const bookingQueues = {
   acceptance: ['Đã nhận mẫu', 'Đã đăng video', 'Cần bổ sung', 'Hoàn tất'],
   performance: states
 };
+
+const sampleMoneyFields = [
+  ['sampleProductCost','Tiền mẫu','number'],
+  ['sampleShippingCost','Phí vận chuyển','number'],
+  ['sampleOtherCost','Chi phí khác','number']
+];
+let costMonth = today().slice(0,7);
+function sampleCostRows(rows, month) {
+  const date = row => row.sampleCostDate || row.sent || row.sampleOrder || '';
+  const keys = sampleMoneyFields.map(field => field[0]);
+  const recorded = row => keys.some(key => N(row[key]) != null);
+  const entries = rows.filter(row => recorded(row) && date(row).startsWith(month + '-'));
+  const pending = rows.filter(row => !recorded(row) && (!date(row) || date(row).startsWith(month + '-'))
+    && (row.sent || row.sampleOrder || ['Đã chốt','Đang vận chuyển','Đã nhận mẫu','Đã đăng video','Cần bổ sung','Hoàn tất'].includes(row.status)));
+  return {entries,pending,date,keys,totals:keys.map(key=>sum(entries,key))};
+}
+function sampleCostsView() {
+  const {entries,pending,date,keys,totals} = sampleCostRows(db.rows,costMonth);
+  const table = (rows, saved) => rows.length ? '<div class="tablewrap"><table><thead><tr>'
+    + ['Creator','Sản phẩm','Ngày','Tiền mẫu','Phí vận chuyển','Chi phí khác','Tổng chi',''].map(label=>'<th scope="col">'+label+'</th>').join('')
+    + '</tr></thead><tbody>'+rows.map(row=>'<tr><td>@'+S(row.handle.replace(/^@/,''))+'</td><td>'+S(row.product)+'</td><td>'+S(date(row)||'—')+'</td>'
+      + keys.map(key=>'<td>'+cash(N(row[key]))+'</td>').join('')+'<td>'+cash(saved?keys.reduce((total,key)=>total+(N(row[key])??0),0):null)+'</td>'
+      + '<td><button class="secondary" data-cost-id="'+S(row.id)+'">'+(saved?'Sửa chi phí':'Nhập chi phí')+'</button></td></tr>').join('')
+    + '</tbody></table></div>' : '<p class="v2empty">Chưa có hồ sơ phù hợp.</p>';
+  return '<div class="toolbar"><label>Tháng ghi nhận<input type="month" id="costMonth" value="'+S(costMonth)+'"></label></div>'
+    + cards([['Tổng chi phí mẫu',cash(totals.reduce((a,b)=>a+b,0))],...sampleMoneyFields.map((field,index)=>[field[1],cash(totals[index])])])
+    + section('Đã ghi nhận · '+entries.length+' hồ sơ',table(entries,true))
+    + section('Chờ nhập chi phí · '+pending.length+' hồ sơ',table(pending,false))
+    + section('Chi phí mẫu trên Google Sheets','<p class="source">Xem bảng theo dõi cũ tại Sheet gốc. Tổng trên trang tính từ chi phí nhập trên Hub.</p>','sample');
+}
+function bindSampleCosts() {
+  E('costMonth').onchange = event => {
+    if (/^\d{4}-\d{2}$/.test(event.target.value)) {costMonth=event.target.value;render();}
+  };
+  V.querySelectorAll('[data-cost-id]').forEach(button=>{button.onclick=()=>bookingEditor(button.dataset.costId,'cost');});
+}
+
 const extraFields = [
+  ['sampleCostDate','Ngày ghi nhận chi phí','date'], ...sampleMoneyFields,
   ['pic', 'PIC', 'text'], ['channel', 'Kênh', ['Video', 'Livestream']],
   ['campaign', 'Chiến dịch', 'text'], ['quantity', 'Số lượng mẫu', 'number'],
   ['content', 'Link video / bằng chứng livestream', 'url'],
@@ -560,19 +600,20 @@ function bookingEditor(id, operation, defaults = {}) {
   const action = actions[operation];
   const editable = row ? ['handle', 'product', 'pic', 'channel', 'campaign', 'quantity', 'contacted', 'sampleOrder', 'deadline', 'videos', 'videosWithOrders', 'orders', 'gmv', 'note']
     : ['handle', 'product', 'pic', 'channel', 'campaign', 'quantity', 'contacted', 'deadline', 'note'];
-  const fields = action ? action[2] : editable;
-  const initial = {...defaults, ...row, reason: '', sent: row?.sent || today(), received: row?.received || today()};
+  const editingCost = operation === 'cost';
+  const fields = editingCost ? ['sampleCostDate', ...sampleMoneyFields.map(field=>field[0])] : action ? action[2] : editable;
+  const initial = {...defaults, ...row, sampleCostDate: row?.sampleCostDate || row?.sent || row?.sampleOrder || today(), reason: '', sent: row?.sent || today(), received: row?.received || today()};
   const history = !action && Array.isArray(row?.history) ? row.history : [];
-  bookingDialog.innerHTML = '<form><h2 id="bookingHeading">' + S(action?.[0] || (row ? 'Chi tiết booking' : 'Thêm booking')) + '</h2>'
+  bookingDialog.innerHTML = '<form><h2 id="bookingHeading">' + S(editingCost ? 'Chi phí mẫu' : action?.[0] || (row ? 'Chi tiết booking' : 'Thêm booking')) + '</h2>'
     + (row ? '<p class="source">@' + S(row.handle) + ' · ' + S(row.product) + ' · ' + S(row.status) + '</p>' : '')
     + '<p role="alert" class="late" id="bookingError"></p><div class="fields">'
-    + fields.map(key => bookingField(key, initial, Boolean(action) || key === 'handle')).join('') + '</div>'
+    + fields.map(key => bookingField(key, initial, Boolean(action) || key === 'handle' || key === 'sampleCostDate')).join('') + '</div>'
     + (row && !action ? '<p>Ngày gửi: ' + S(row.sent || '—') + ' · Mã vận đơn: ' + S(row.tracking || '—')
       + ' · Ngày nhận: ' + S(row.received || '—') + '</p><p>Link nội dung: ' + S(row.content || '—') + '</p>' : '')
     + (history.length ? '<details><summary>Lịch sử xử lý</summary><ul>' + history.slice().reverse().map(event => '<li>'
       + S(new Date(event.at).toLocaleString('vi-VN')) + ' · ' + S(event.status) + (event.reason ? ' · ' + S(event.reason) : '') + '</li>').join('') + '</ul></details>' : '')
     + '<div class="row booking-dialog-actions"><button type="button" class="secondary" id="bookingCancel">Đóng</button><button>'
-    + S(action?.[0] || 'Lưu booking') + '</button></div></form>';
+    + S(editingCost ? 'Lưu chi phí' : action?.[0] || 'Lưu booking') + '</button></div></form>';
   E('bookingCancel').onclick = () => bookingDialog.close();
   bookingDialog.querySelector('form').onsubmit = event => {
     event.preventDefault();
@@ -584,7 +625,14 @@ function bookingEditor(id, operation, defaults = {}) {
       const saved = snapshot.rows.find(item => item.id === id);
       if (row && (!saved || JSON.stringify(saved) !== JSON.stringify(row))) throw Error('Booking đã thay đổi. Đóng và tải lại trang để tiếp tục.');
       let next;
-      if (action) {
+      if (editingCost) {
+        if (!saved || !values.sampleCostDate || !validDate(values.sampleCostDate)) throw Error('Chọn ngày ghi nhận chi phí.');
+        const amounts = sampleMoneyFields.map(([field]) => values[field]).filter(value => value !== '');
+        if (!amounts.length || amounts.some(value => !Number.isSafeInteger(Number(value)) || Number(value) < 0)) {
+          throw Error('Nhập ít nhất một khoản chi hợp lệ. Nhập 0 nếu không phát sinh.');
+        }
+        next = {...saved, ...values};
+      } else if (action) {
         if (fields.some(field => !values[field])) throw Error('Điền đủ thông tin để tiếp tục.');
         next = advanceBooking(saved, action[1], values);
       } else {
@@ -602,6 +650,7 @@ function bookingEditor(id, operation, defaults = {}) {
       const updated = {...snapshot, rows: row ? snapshot.rows.map(item => item.id === id ? next : item) : [...snapshot.rows, next]};
       localStorage.setItem(key, JSON.stringify(updated));
       db = updated;
+      if (editingCost) costMonth = values.sampleCostDate.slice(0,7);
       bookingDialog.close();
       render();
     } catch (error) {
